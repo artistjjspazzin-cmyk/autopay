@@ -5427,30 +5427,54 @@ document.addEventListener('DOMContentLoaded', function() { loadLinksTable(); });
             dateInput.min = tomorrow.toISOString().split('T')[0];
             dateInput.value = tomorrow.toISOString().split('T')[0];
         }
-        // Autocomplete for future autopay name
+        // Autocomplete for future autopay name (same customer list as New Charge)
         const nameInput = document.getElementById('futureApName');
         const sugBox = document.getElementById('futureApSuggestions');
         if (nameInput && sugBox) {
-            nameInput.addEventListener('input', async function() {
-                const q = this.value.trim();
-                if (q.length < 2) { sugBox.style.display = 'none'; return; }
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+            const fillContact = (c) => {
+                setVal('futureApEmail', c.clientEmail); setVal('futureApPhone', c.clientPhone);
+                setVal('futureApAddress', c.clientAddress); setVal('futureApCity', c.clientCity);
+                setVal('futureApState', c.clientState); setVal('futureApZip', c.clientZip);
+            };
+            window.selectFutureApClient = async function(encodedName, hasSavedCard) {
+                const name = decodeURIComponent(encodedName);
+                sugBox.style.display = 'none';
+                nameInput.value = name;
+                const c = allClients.find(cl => cl.clientName === name);
+                if (c) fillContact(c);
+                if (!hasSavedCard) return;
                 try {
-                    const res = await fetch('?action=customers');
-                    const custs = await res.json();
-                    const matches = custs.filter(c => c.name && c.name.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-                    if (!matches.length) { sugBox.style.display = 'none'; return; }
-                    sugBox.innerHTML = matches.map(c => '<div class="autocomplete-item" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;" data-name="' + c.name + '" data-email="' + (c.email||'') + '" data-phone="' + (c.phone||'') + '">' + c.name + (c.email ? ' &mdash; ' + c.email : '') + '</div>').join('');
-                    sugBox.style.display = 'block';
-                    sugBox.querySelectorAll('.autocomplete-item').forEach(item => {
-                        item.addEventListener('click', function() {
-                            document.getElementById('futureApName').value = this.dataset.name;
-                            document.getElementById('futureApEmail').value = this.dataset.email || '';
-                            document.getElementById('futureApPhone').value = this.dataset.phone || '';
-                            sugBox.style.display = 'none';
-                        });
-                    });
+                    const res = await fetch('?action=get_saved_card&name=' + encodeURIComponent(name));
+                    const data = await res.json();
+                    if (data.error) return;
+                    fillContact(data);
+                    setVal('futureApCard', (data.cardNumber || '').replace(/(.{4})/g, '$1 ').trim());
+                    const mm = String(data.expMonth || '').padStart(2, '0');
+                    const yy = String(data.expYear || '').slice(-2);
+                    setVal('futureApExpiry', data.expMonth && data.expYear ? mm + '/' + yy : '');
+                    setVal('futureApCvc', data.cvc);
                 } catch(e) {}
+            };
+            nameInput.addEventListener('input', function() {
+                const q = this.value.toLowerCase().trim();
+                if (!q || allClients.length === 0) { sugBox.style.display = 'none'; return; }
+                const matches = allClients.filter(c => (c.clientName || '').toLowerCase().includes(q));
+                if (matches.length === 0) { sugBox.style.display = 'none'; return; }
+                let html = '';
+                matches.forEach(c => {
+                    html += '<div class="autocomplete-item" onclick="selectFutureApClient(\'' + encodeURIComponent(c.clientName) + '\',' + (c.hasSavedCard ? 'true' : 'false') + ')">';
+                    html += '<div class="ac-name">' + escHtml(c.clientName) + '</div>';
+                    html += '<div class="ac-card">';
+                    if (c.hasSavedCard) html += (c.cardBrand || 'Card') + ' ****' + (c.cardLast4 || '----');
+                    else html += 'No card on file';
+                    if (c.clientEmail) html += ' &middot; ' + escHtml(c.clientEmail);
+                    html += '</div></div>';
+                });
+                sugBox.innerHTML = html;
+                sugBox.style.display = 'block';
             });
+            nameInput.addEventListener('blur', function() { setTimeout(() => { sugBox.style.display = 'none'; }, 200); });
         }
         // Card formatting
         const cardInput = document.getElementById('futureApCard');

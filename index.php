@@ -2911,7 +2911,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 <label style="font-size:12px; color:#6b7280;">From <input type="date" id="txnFrom" onchange="filterTxns()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;"></label>
                 <label style="font-size:12px; color:#6b7280;">To <input type="date" id="txnTo" onchange="filterTxns()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;"></label>
                 <button type="button" class="edit-btn" style="font-size:12px; padding:6px 12px;" onclick="document.getElementById('txnFrom').value='';document.getElementById('txnTo').value='';filterTxns();">Clear dates</button>
-                <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                <a id="txnExport0" href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
             </div>
             <div class="card" style="padding: 0; overflow: hidden;">
                 <?php if (empty($allTxns)): ?>

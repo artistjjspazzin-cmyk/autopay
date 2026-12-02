@@ -759,6 +759,46 @@ function encryptCard($cardData) {
     return base64_encode($iv . '::' . $encrypted);
 }
 
+// Groups of active autopays that look like the same customer (same name, phone, email or full card number)
+function findDuplicateAutopayGroups($autopays) {
+    $active = array_values(array_filter($autopays, function($a) { return ($a['status'] ?? '') === 'active'; }));
+    $buckets = [];
+    foreach ($active as $i => $a) {
+        $n = strtolower(trim(preg_replace('/\s+/', ' ', (string)($a['clientName'] ?? ''))));
+        if ($n !== '') $buckets['Same name']['n' . $n][] = $i;
+        $ph = substr(preg_replace('/\D/', '', (string)($a['clientPhone'] ?? '')), -10);
+        if (strlen($ph) === 10) $buckets['Same phone']['p' . $ph][] = $i;
+        $em = strtolower(trim((string)($a['clientEmail'] ?? '')));
+        if ($em !== '') $buckets['Same email']['e' . $em][] = $i;
+        $card = !empty($a['encryptedCard']) ? decryptCard($a['encryptedCard']) : null;
+        $num = preg_replace('/\D/', '', (string)(is_array($card) ? ($card['number'] ?? '') : ''));
+        if (strlen($num) >= 12) $buckets['Same card']['c' . hash('sha256', $num)][] = $i;
+    }
+    $parent = array_keys($active);
+    $find = function($x) use (&$parent, &$find) { return $parent[$x] === $x ? $x : ($parent[$x] = $find($parent[$x])); };
+    $reasons = [];
+    foreach ($buckets as $reason => $groups) {
+        foreach ($groups as $members) {
+            if (count($members) < 2) continue;
+            foreach ($members as $m) { $parent[$find($m)] = $find($members[0]); $reasons[$m][$reason] = true; }
+        }
+    }
+    $out = [];
+    foreach (array_keys($reasons) as $i) {
+        $r = $find($i);
+        $out[$r]['rows'][] = $active[$i];
+        $out[$r]['reasons'] = array_merge($out[$r]['reasons'] ?? [], $reasons[$i]);
+    }
+    foreach ($out as &$g) {
+        usort($g['rows'], function($a, $b) { return strcmp($a['nextCharge'] ?? '9999', $b['nextCharge'] ?? '9999'); });
+        $g['reasons'] = array_keys($g['reasons']);
+    }
+    unset($g);
+    $out = array_values($out);
+    usort($out, function($a, $b) { return strcmp($a['rows'][0]['nextCharge'] ?? '9999', $b['rows'][0]['nextCharge'] ?? '9999'); });
+    return $out;
+}
+
 function decryptCard($encrypted) {
     $key = hash('sha256', __DIR__ . '/data/.enc_key', true);
     $parts = explode('::', base64_decode($encrypted), 2);
@@ -1969,6 +2009,7 @@ $hasSetup = ($savedCreds !== null);
 $currentToken = getToken();
 $allTxns = getTransactions();
 $allAutopays = getAutopays();
+$duplicateGroups = findDuplicateAutopayGroups($allAutopays);
 $allDeposits = getDeposits();
 $allDisputes = getDisputes();
 
@@ -2390,6 +2431,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             <button class="tab" data-tab="futureautopay" onclick="switchTab('futureautopay')">Add Future AutoPay</button>
             <button class="tab" data-tab="transactions" onclick="switchTab('transactions')">Transactions</button>
             <button class="tab" data-tab="customers" onclick="switchTab('customers')">Customers</button>
+            <button class="tab" data-tab="duplicates" onclick="switchTab('duplicates')">Duplicate Customers<?= $duplicateGroups ? ' (' . count($duplicateGroups) . ')' : '' ?></button>
             <button class="tab" data-tab="viewproplus" onclick="switchTab('viewproplus')">JJ</button>
             <button class="tab" data-tab="links" onclick="switchTab('links')">Create Link</button>
             <button class="tab" data-tab="deposits" onclick="switchTab('deposits')">Deposits</button>
@@ -2927,6 +2969,49 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                     </div>
                 </div>
                 <div style="text-align: center; margin-top: 10px; color: #6b7080; font-size: 12px;"><?= count($customers) ?> customer<?= count($customers) !== 1 ? 's' : '' ?></div>
+            <?php endif; ?>
+        </div>
+
+        <!-- TAB: Duplicate Customers -->
+        <div class="tab-panel" id="panel-duplicates">
+            <?php if (empty($duplicateGroups)): ?>
+                <div class="empty"><div class="icon">&#9989;</div><p>No duplicate customers. No two active autopays share a name, phone, email or card.</p></div>
+            <?php else: ?>
+                <p style="font-size:13px; color:#6b7280; margin-bottom:14px;">Active autopays that look like the same customer, so they may be charged twice. Each group shares the reasons shown. Cancel or pause the extra autopay if it is a duplicate.</p>
+                <?php foreach ($duplicateGroups as $g): ?>
+                <div class="card" style="padding:0; overflow:hidden; margin-bottom:14px;">
+                    <div style="padding:12px 16px; background:#fef2f2; border-bottom:1px solid #fecaca; font-size:13px;">
+                        <strong style="color:#991b1b;"><?= htmlspecialchars($g['rows'][0]['clientName'] ?? 'Unknown') ?></strong>
+                        <span style="color:#b91c1c;"> &middot; <?= count($g['rows']) ?> active autopays &middot; <?= htmlspecialchars(implode(', ', $g['reasons'])) ?></span>
+                    </div>
+                    <div class="table-wrap" style="border:none; border-radius:0;">
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <thead><tr style="background:#f8fafc;">
+                                <th style="padding:9px 14px; text-align:left;">Customer</th><th style="padding:9px 14px; text-align:left;">Phone</th><th style="padding:9px 14px; text-align:left;">Email</th><th style="padding:9px 14px; text-align:left;">Card</th><th style="padding:9px 14px; text-align:right;">Amount</th><th style="padding:9px 14px; text-align:center;">Frequency</th><th style="padding:9px 14px; text-align:left;">Next Charge</th><th style="padding:9px 14px; text-align:left;">Created</th><th style="padding:9px 14px; text-align:center;">Actions</th>
+                            </tr></thead>
+                            <tbody>
+                            <?php foreach ($g['rows'] as $d): ?>
+                                <tr style="border-top:1px solid #f1f5f9;">
+                                    <td style="padding:9px 14px; font-weight:600;"><?= htmlspecialchars($d['clientName'] ?? '') ?></td>
+                                    <td style="padding:9px 14px; white-space:nowrap;"><?= htmlspecialchars(formatPhone($d['clientPhone'] ?? '')) ?></td>
+                                    <td style="padding:9px 14px;"><?= htmlspecialchars($d['clientEmail'] ?? '') ?></td>
+                                    <td style="padding:9px 14px; white-space:nowrap;"><?= !empty($d['cardLast4']) ? htmlspecialchars(($d['cardBrand'] ?? '') ?: 'Card') . ' ****' . htmlspecialchars($d['cardLast4']) : '—' ?></td>
+                                    <td style="padding:9px 14px; text-align:right; font-weight:600;">$<?= number_format(floatval($d['amount'] ?? 0), 2) ?></td>
+                                    <td style="padding:9px 14px; text-align:center;"><?= htmlspecialchars($d['frequency'] ?? 'monthly') ?></td>
+                                    <td style="padding:9px 14px; white-space:nowrap;"><?= htmlspecialchars($d['nextCharge'] ?? '') ?></td>
+                                    <td style="padding:9px 14px; white-space:nowrap;"><?= htmlspecialchars(substr((string)($d['createdAt'] ?? ''), 0, 10)) ?></td>
+                                    <td style="padding:9px 14px; text-align:center; white-space:nowrap;">
+                                        <button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick="editScheduleItem(<?= htmlspecialchars(json_encode((string)($d['id'] ?? '')), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode((string)($d['clientName'] ?? '')), ENT_QUOTES) ?>, <?= floatval($d['amount'] ?? 0) ?>, <?= htmlspecialchars(json_encode((string)($d['nextCharge'] ?? '')), ENT_QUOTES) ?>)">Edit</button>
+                                        <button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick="if(confirm('Pause this autopay?')) pauseAutopay('<?= htmlspecialchars($d['id'] ?? '', ENT_QUOTES) ?>')">Pause</button>
+                                        <button class="edit-btn" style="font-size:11px; padding:4px 10px; color:#dc2626;" onclick="cancelAutopay('<?= htmlspecialchars($d['id'] ?? '', ENT_QUOTES) ?>')">Cancel</button>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <?php endforeach; ?>
             <?php endif; ?>
         </div>
 
@@ -5292,16 +5377,19 @@ document.getElementById('schedEditModal').addEventListener('click', function(e) 
 
 async function saveScheduleEdit() {
     const id = document.getElementById('schedEditId').value;
-    const amount = parseFloat(document.getElementById('schedEditAmount').value);
+    const amount = parseFloat(String(document.getElementById('schedEditAmount').value).replace(/[$,\s]/g, ''));
     const date = document.getElementById('schedEditDate').value;
     const statusEl = document.getElementById('schedEditStatus');
     if (!amount || amount <= 0) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Enter a valid amount'; statusEl.style.display = ''; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Pick a next charge date'; statusEl.style.display = ''; return; }
     statusEl.className = 'modal-status-msg'; statusEl.textContent = 'Saving...'; statusEl.style.display = '';
     try {
         // Update amount
-        await fetch('?action=autopay_update_amount', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, amount }) });
+        const r1 = await (await fetch('?action=autopay_update_amount', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, amount }) })).json();
+        if (!r1.success) throw new Error(r1.error || 'Amount not saved');
         // Update date
-        await fetch('?action=autopay_update_date', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, nextCharge: date }) });
+        const r2 = await (await fetch('?action=autopay_update_date', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, nextCharge: date }) })).json();
+        if (!r2.success) throw new Error(r2.error || 'Date not saved');
         statusEl.className = 'modal-status-msg success'; statusEl.textContent = 'Updated!';
         setTimeout(() => location.reload(), 800);
     } catch(e) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Error: ' + e.message; }

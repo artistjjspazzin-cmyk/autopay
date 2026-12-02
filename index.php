@@ -5541,7 +5541,7 @@ document.addEventListener('DOMContentLoaded', function() { loadLinksTable(); });
             const data = await res.json();
             if (data.success) {
                 status.style.display = 'block'; status.className = 'status success';
-                status.innerHTML = '✓ Scheduled! <strong>' + name + '</strong> will be charged <strong>$' + amount.toFixed(2) + '</strong> on <strong>' + date + '</strong>. Monthly autopay starts from that date.';
+                status.innerHTML = '✓ Scheduled! <strong>' + escHtml(name) + '</strong> will be charged <strong>$' + amount.toFixed(2) + '</strong> on <strong>' + date + '</strong>. Monthly autopay starts from that date.';
                 // Clear form
                 document.getElementById('futureApAmount').value = '';
                 document.getElementById('futureApName').value = '';

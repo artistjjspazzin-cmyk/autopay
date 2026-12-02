@@ -1805,6 +1805,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
 }
 
 // CSV export (GET, outside POST block)
+function transactionFilterParams() {
+    $valid = function($v) {
+        $v = (string)$v;
+        return (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) ? $v : '';
+    };
+    $from = $valid($_GET['from'] ?? ($_GET['date'] ?? ''));
+    $to = $valid($_GET['to'] ?? ($_GET['date'] ?? ''));
+    if ($from === '') $from = $to;
+    if ($to === '') $to = $from;
+    if ($from > $to) { $tmp = $from; $from = $to; $to = $tmp; }
+    $status = in_array($_GET['status'] ?? '', ['approved', 'refunded', 'declined'], true) ? $_GET['status'] : '';
+    return ['from' => $from, 'to' => $to, 'status' => $status];
+}
+
+function filterTransactions($txns, $f) {
+    return array_values(array_filter($txns, function($t) use ($f) {
+        if ($f['status'] !== '' && ($t['status'] ?? '') !== $f['status']) return false;
+        if ($f['from'] !== '') {
+            $d = easternDate($t['timestamp'] ?? '');
+            if ($d < $f['from'] || $d > $f['to']) return false;
+        }
+        return true;
+    }));
+}
+
+function easternDate($timestamp) {
+    try { return (new DateTime((string)$timestamp))->setTimezone(new DateTimeZone('America/New_York'))->format('Y-m-d'); }
+    catch (Exception $e) { return substr((string)$timestamp, 0, 10); }
+}
+
 if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) {
     $type = $_GET['type'] ?? 'transactions';
     if ($type === 'transactions') {
@@ -1813,6 +1843,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         $out = fopen('php://output', 'w');
         fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Description', 'Card', 'Amount', 'Source', 'Status']);
         $txns = getTransactions();
+        $txns = filterTransactions($txns, transactionFilterParams());
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
             fputcsv($out, [
@@ -2546,24 +2577,73 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
 
         <!-- TAB: Dashboard -->
         <div class="tab-panel active" id="panel-dashboard">
-            <div class="stats-grid">
-                <div class="stat-card green"><div class="stat-label">Today's Revenue</div><div class="stat-value">$<?= number_format($todayTotal, 2) ?></div><div class="stat-sub"><?= $todayCount ?> txn<?= $todayCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card blue"><div class="stat-label">This Week</div><div class="stat-value">$<?= number_format($weekTotal, 2) ?></div><div class="stat-sub"><?= $weekCount ?> txn<?= $weekCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card amber"><div class="stat-label">This Month</div><div class="stat-value">$<?= number_format($monthTotal, 2) ?></div><div class="stat-sub"><?= $monthCount ?> txn<?= $monthCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card"><div class="stat-label">All Time Revenue</div><div class="stat-value">$<?= number_format($allTotal, 2) ?></div><div class="stat-sub"><?= $allCount ?> total sales</div></div>
-                <div class="stat-card green"><div class="stat-label">Total Sales</div><div class="stat-value"><?= $approvedCount ?></div><div class="stat-sub">approved</div></div>
-                <div class="stat-card red"><div class="stat-label">Declined</div><div class="stat-value"><?= $declinedCount ?></div><div class="stat-sub">failed</div></div>
-                <div class="stat-card blue"><div class="stat-label">Customers</div><div class="stat-value"><?= count($customers) ?></div><div class="stat-sub">unique</div></div>
-                <div class="stat-card purple"><div class="stat-label">Total Autopay</div><div class="stat-value"><?= $activeAP + $pausedAP + $failedAP ?></div><div class="stat-sub"><?= $activeAP ?> active · <?= $pausedAP ?> paused · <?= $failedAP ?> failed</div></div>
-                <div class="stat-card purple"><div class="stat-label">Autopay Revenue</div><div class="stat-value">$<?= number_format($apRevenue, 2) ?></div><div class="stat-sub">collected</div></div>
+            <?php
+            $dashUpcoming = [];
+            foreach ($allAutopays as $ap) {
+                $nextCharge = trim((string)($ap['nextCharge'] ?? $ap['nextChargeDate'] ?? ''));
+                if (($ap['status'] ?? '') === 'active' && $nextCharge !== '') {
+                    $dashUpcoming[] = ['nextCharge' => $nextCharge, 'amount' => floatval($ap['amount'] ?? 0)];
+                }
+            }
+            $dashWeekEnd = date('Y-m-d', strtotime('+7 days'));
+            $dashMonth30 = date('Y-m-d', strtotime('+30 days'));
+            $dashDueWeek = 0; $dashDueWeekAmt = 0;
+            $dashDue30 = 0; $dashDue30Amt = 0;
+            $dashFilter = transactionFilterParams();
+            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '';
+            $dashRows = $dashFiltered ? filterTransactions($allTxns, $dashFilter) : array_slice($allTxns, 0, 25);
+            $dashSumStatus = $dashFilter['status'] !== '' ? $dashFilter['status'] : 'approved';
+            $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { if (($t['status'] ?? '') !== $dashSumStatus) return 0; return floatval($dashSumStatus === 'refunded' ? ($t['refundAmount'] ?? $t['amount'] ?? 0) : ($t['amount'] ?? 0)); }, $dashRows));
+            $dashQuery = http_build_query(array_filter($dashFilter, 'strlen'));
+            $dashMadeToday = 0; $dashMadeTodayCount = 0;
+            foreach ($allTxns as $t) {
+                if (($t['status'] ?? '') === 'approved' && easternDate($t['timestamp'] ?? '') === $todayStr) { $dashMadeToday += floatval($t['amount'] ?? 0); $dashMadeTodayCount++; }
+            }
+            foreach ($dashUpcoming as $us) {
+                if ($us['nextCharge'] <= $dashWeekEnd) { $dashDueWeek++; $dashDueWeekAmt += $us['amount']; }
+                if ($us['nextCharge'] <= $dashMonth30) { $dashDue30++; $dashDue30Amt += $us['amount']; }
+            }
+            ?>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:24px;">
+                <div style="background:#fef3c7; border:1px solid #f59e0b; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#d97706;">$<?= number_format($dashMadeToday, 2) ?></div>
+                    <div style="font-size:11px; color:#92400e; margin-top:2px;">Made Today</div>
+                    <div style="font-size:13px; font-weight:600; color:#d97706; margin-top:4px;"><?= $dashMadeTodayCount ?> payment<?= $dashMadeTodayCount !== 1 ? 's' : '' ?></div>
+                </div>
+                <div style="background:#dbeafe; border:1px solid #3b82f6; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#2563eb;"><?= $dashDueWeek ?></div>
+                    <div style="font-size:11px; color:#1e40af; margin-top:2px;">This Week</div>
+                    <div style="font-size:13px; font-weight:600; color:#2563eb; margin-top:4px;">$<?= number_format($dashDueWeekAmt, 2) ?></div>
+                </div>
+                <div style="background:#d1fae5; border:1px solid #10b981; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#059669;"><?= $dashDue30 ?></div>
+                    <div style="font-size:11px; color:#065f46; margin-top:2px;">Next 30 Days</div>
+                    <div style="font-size:13px; font-weight:600; color:#059669; margin-top:4px;">$<?= number_format($dashDue30Amt, 2) ?></div>
+                </div>
+                <div style="background:#f3e8ff; border:1px solid #8b5cf6; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#7c3aed;"><?= count($dashUpcoming) ?></div>
+                    <div style="font-size:11px; color:#5b21b6; margin-top:2px;">Total Active</div>
+                    <div style="font-size:13px; font-weight:600; color:#7c3aed; margin-top:4px;">$<?= number_format(array_sum(array_column($dashUpcoming, 'amount')), 2) ?>/cycle</div>
+                </div>
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h2 style="margin:0;">Recent Transactions</h2>
-                    <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
+                    <form method="get" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; margin-right:10px; font-size:12px; color:#6b7280;">
+                        From <input type="date" name="from" value="<?= htmlspecialchars($dashFilter['from']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                        To <input type="date" name="to" value="<?= htmlspecialchars($dashFilter['to']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                        <select name="status" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                            <?php foreach (['' => 'All statuses', 'approved' => 'Approved', 'refunded' => 'Refunded', 'declined' => 'Declined'] as $sv => $sl): ?>
+                            <option value="<?= $sv ?>"<?= $dashFilter['status'] === $sv ? ' selected' : '' ?>><?= $sl ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="submit" class="btn-primary" style="font-size:12px; padding:6px 12px;">Show</button>
+                        <?php if ($dashFiltered): ?><a href="?" style="font-size:12px; color:#2563eb; text-decoration:none;">Clear</a><?php endif; ?>
+                    </form>
+                    <a href="?action=export_csv&type=transactions<?= $dashQuery !== '' ? '&' . htmlspecialchars($dashQuery) : '' ?>" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
                 </div>
-                <?php if (empty($allTxns)): ?>
-                    <div class="empty"><p>No transactions yet.</p></div>
+                <?php if (empty($dashRows)): ?>
+                    <div class="empty"><p><?= $dashFiltered ? 'No transactions match these filters.' : 'No transactions yet.' ?></p></div>
                 <?php else: ?>
                     <div class="table-wrap">
                         <table id="dashRecentTable">
@@ -2575,10 +2655,11 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                 <th style="cursor:pointer;" onclick="sortDashTable(4)">Amount</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(5)">Source</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(6)">Status</th>
+                                <th>Card</th>
                                 <th>Action</th>
                             </tr></thead>
                             <tbody>
-                            <?php foreach (array_slice($allTxns, 0, 25) as $t):
+                            <?php foreach ($dashRows as $t):
                                 $txnJson = htmlspecialchars(json_encode([
                                     'id' => $t['id'] ?? '', 'clientName' => $t['clientName'] ?? '', 'clientPhone' => $t['clientPhone'] ?? '',
                                     'clientEmail' => $t['clientEmail'] ?? '', 'amount' => $t['amount'] ?? 0, 'description' => $t['description'] ?? '',
@@ -2594,6 +2675,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                     <td style="color:#1a1a2e; font-weight:600;">$<?= number_format($t['amount'], 2) ?></td>
                                     <td><?php $src = $t['source'] ?? 'manual'; if ($src === 'autopay'): ?><span class="badge badge-autopay">Autopay</span><?php elseif ($src === 'JJ'): ?><span class="badge" style="background:#7c3aed; color:#fff;">JJ</span><?php else: ?>Manual<?php endif; ?></td>
                                     <td><span class="badge badge-<?= $t['status'] ?>"><?= ucfirst($t['status']) ?></span></td>
+                                    <td style="font-size:12px; white-space:nowrap;"><?= !empty($t['cardLast4']) ? htmlspecialchars(($t['cardBrand'] ?? '') ?: 'Card') . ' ****' . htmlspecialchars($t['cardLast4']) : '<span style="color:#9ca3af;">—</span>' ?></td>
                                     <td><button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick='openTxnEditModal(<?= $txnJson ?>)'>Edit</button></td>
                                 </tr>
                             <?php endforeach; ?>

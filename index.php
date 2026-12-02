@@ -1896,7 +1896,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
                 $t, $profiles,
                 exportCardLabel($t['cardBrand'] ?? '', $t['cardLast4'] ?? ''),
                 $t['amount'] ?? 0,
-                $ap ? ($ap['frequency'] ?? 'monthly') : (!empty($t['subscriptionId']) ? 'autopay' : 'one-time'),
+                $ap ? ($ap['frequency'] ?? 'monthly') : ((!empty($t['subscriptionId']) || strtolower(trim((string)($t['source'] ?? ''))) === 'autopay') ? 'autopay' : 'one-time'),
                 $t['status'] ?? '',
                 ($t['status'] ?? '') === 'declined' ? ($t['error'] ?? '') : '',
                 $t['description'] ?? '',

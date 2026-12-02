@@ -2053,10 +2053,11 @@ foreach ($allAutopays as $ap) {
 // Show the card on file (what future charges use) instead of the card from the last transaction.
 $savedCardByName = [];
 foreach (getSavedCards() as $sc) {
-    if (!empty($sc['cardLast4'])) $savedCardByName[strtolower(trim($sc['clientName'] ?? ''))] = $sc;
+    $key = strtolower($sc['clientName'] ?? '');
+    if (!empty($sc['cardLast4']) && !isset($savedCardByName[$key])) $savedCardByName[$key] = $sc;
 }
 foreach ($customers as &$c) {
-    $sc = $savedCardByName[strtolower(trim($c['name'] ?? ''))] ?? null;
+    $sc = $savedCardByName[strtolower($c['name'] ?? '')] ?? null;
     if ($sc && $sc['cardLast4'] !== ($c['cardLast4'] ?? '')) {
         $c['cardLast4'] = $sc['cardLast4'];
         $c['cardBrand'] = $sc['cardBrand'] ?? 'Card';

@@ -5464,7 +5464,7 @@ document.addEventListener('DOMContentLoaded', function() { loadLinksTable(); });
                 if (matches.length === 0) { sugBox.style.display = 'none'; return; }
                 let html = '';
                 matches.forEach(c => {
-                    html += '<div class="autocomplete-item" onclick="selectFutureApClient(\'' + encodeURIComponent(c.clientName) + '\',' + (c.hasSavedCard ? 'true' : 'false') + ')">';
+                    html += '<div class="autocomplete-item" onclick="selectFutureApClient(\'' + encodeURIComponent(c.clientName).replace(/'/g, '%27') + '\',' + (c.hasSavedCard ? 'true' : 'false') + ')">';
                     html += '<div class="ac-name">' + escHtml(c.clientName) + '</div>';
                     html += '<div class="ac-card">';
                     if (c.hasSavedCard) html += (c.cardBrand || 'Card') + ' ****' + (c.cardLast4 || '----');

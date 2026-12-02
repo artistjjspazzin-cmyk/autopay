@@ -2554,7 +2554,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                             $dateLabel = date('m/d', strtotime($day['date']));
                         ?>
                             <?php foreach ($day['customers'] as $i => $ap): ?>
-                            <tr style="border-bottom:1px solid #f1f5f9;" data-sched-date="<?= $day['date'] ?>">
+                            <tr style="border-bottom:1px solid #f1f5f9;" data-sched-date="<?= $day['date'] ?>" data-sched-name="<?= htmlspecialchars(strtolower(trim(preg_replace('/\s+/', ' ', (string)($ap['clientName'] ?? ''))))) ?>" data-sched-amount="<?= floatval($ap['amount'] ?? 0) ?>">
                                 <td style="padding:9px 16px; color:#475569; white-space:nowrap;"><?= $dateLabel ?></td>
                                 <td style="padding:9px 16px; color:#1e293b; font-weight:500;"><?= htmlspecialchars($ap['clientName'] ?? 'Unknown') ?></td>
                                 <td style="padding:9px 16px; font-size:12px;"><?php $sph = $ap['clientPhone'] ?? ''; echo $sph ? '<a href="tel:' . htmlspecialchars(preg_replace('/[^0-9+]/', '', $sph)) . '" style="color:#2563eb;text-decoration:none;">' . htmlspecialchars(formatPhone($sph)) . '</a>' : ''; ?></td>
@@ -5355,6 +5355,8 @@ async function doRefund(id, amount) {
 function filterSchedule() {
     const from = document.getElementById('schedFrom').value;
     const to = document.getElementById('schedTo').value;
+    const nameEl = document.getElementById('schedName');
+    const q = nameEl ? nameEl.value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
     document.querySelectorAll('#scheduleTable tbody tr[data-sched-date]').forEach(r => {
         const d = r.dataset.schedDate || '';
         if (!d) return;

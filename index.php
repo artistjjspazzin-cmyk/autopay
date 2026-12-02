@@ -1811,7 +1811,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="transactions_' . date('Y-m-d') . '.csv"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Address', 'City', 'State', 'Zip', 'Description', 'Card', 'Amount', 'Source', 'Status']);
+        fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Address', 'City', 'State', 'Zip', 'Description', 'Card', 'Amount', 'Source', 'Status', 'Decline Reason']);
         $txns = getTransactions();
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
@@ -1827,6 +1827,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
                 number_format($t['amount'] ?? 0, 2, '.', ''),
                 $t['source'] ?? 'manual',
                 $t['status'] ?? '',
+                ($t['status'] ?? '') === 'declined' ? ($t['error'] ?? '') : '',
             ]);
         }
         fclose($out);

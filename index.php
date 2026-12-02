@@ -1818,6 +1818,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         $out = fopen('php://output', 'w');
         fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Description', 'Card', 'Amount', 'Source', 'Status']);
         $txns = getTransactions();
+        $exportDate = (string)($_GET['date'] ?? '');
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exportDate)) {
+            $txns = array_filter($txns, function($t) use ($exportDate) { return easternDate($t['timestamp'] ?? '') === $exportDate; });
+        }
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
             fputcsv($out, [
@@ -2610,7 +2614,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                         <input type="date" name="date" value="<?= htmlspecialchars($dashDate) ?>" max="<?= $todayStr ?>" onchange="this.form.submit()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
                         <?php if ($dashDate !== ''): ?><a href="?" style="font-size:12px; color:#2563eb; text-decoration:none;">Show recent</a><?php endif; ?>
                     </form>
-                    <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                    <a href="?action=export_csv&type=transactions<?= $dashDate !== '' ? '&date=' . urlencode($dashDate) : '' ?>" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
                 </div>
                 <?php if (empty($dashRows)): ?>
                     <div class="empty"><p><?= $dashDate !== '' ? 'No transactions on this date.' : 'No transactions yet.' ?></p></div>

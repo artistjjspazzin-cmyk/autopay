@@ -5377,16 +5377,19 @@ document.getElementById('schedEditModal').addEventListener('click', function(e) 
 
 async function saveScheduleEdit() {
     const id = document.getElementById('schedEditId').value;
-    const amount = parseFloat(document.getElementById('schedEditAmount').value);
+    const amount = parseFloat(String(document.getElementById('schedEditAmount').value).replace(/[$,\s]/g, ''));
     const date = document.getElementById('schedEditDate').value;
     const statusEl = document.getElementById('schedEditStatus');
     if (!amount || amount <= 0) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Enter a valid amount'; statusEl.style.display = ''; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Pick a next charge date'; statusEl.style.display = ''; return; }
     statusEl.className = 'modal-status-msg'; statusEl.textContent = 'Saving...'; statusEl.style.display = '';
     try {
         // Update amount
-        await fetch('?action=autopay_update_amount', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, amount }) });
+        const r1 = await (await fetch('?action=autopay_update_amount', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, amount }) })).json();
+        if (!r1.success) throw new Error(r1.error || 'Amount not saved');
         // Update date
-        await fetch('?action=autopay_update_date', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, nextCharge: date }) });
+        const r2 = await (await fetch('?action=autopay_update_date', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id, nextCharge: date }) })).json();
+        if (!r2.success) throw new Error(r2.error || 'Date not saved');
         statusEl.className = 'modal-status-msg success'; statusEl.textContent = 'Updated!';
         setTimeout(() => location.reload(), 800);
     } catch(e) { statusEl.className = 'modal-status-msg error'; statusEl.textContent = 'Error: ' + e.message; }

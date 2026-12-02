@@ -1805,81 +1805,188 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
 }
 
 // CSV export (GET, outside POST block)
+function exportDateTime($timestamp, $withTime) {
+    if (empty($timestamp)) return '';
+    try { $dt = (new DateTime((string)$timestamp))->setTimezone(new DateTimeZone('America/New_York')); }
+    catch (Exception $e) { return (string)$timestamp; }
+    return $dt->format($withTime ? 'Y-m-d H:i' : 'Y-m-d');
+}
+
+function exportCsvCell($v) {
+    $v = (string)$v;
+    if ($v !== '' && preg_match('/^[=+\-@\t\r]/', $v) && !preg_match('/^[+-]?[\d\s().,-]+$/', $v)) return "'" . $v;
+    return $v;
+}
+
+function exportCustomerKey($name) {
+    return strtolower(trim(preg_replace('/\s+/', ' ', (string)$name)));
+}
+
+// name key => first non-empty contact/card details, preferring saved cards, then autopays, then newest transactions
+function exportCustomerProfiles($txns, $autopays, $savedCards) {
+    $fields = ['clientPhone', 'clientEmail', 'clientAddress', 'clientCity', 'clientState', 'clientZip', 'cardBrand', 'cardLast4'];
+    usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
+    $profiles = [];
+    foreach ([$savedCards, $autopays, $txns] as $records) {
+        foreach ($records as $r) {
+            $k = exportCustomerKey($r['clientName'] ?? '');
+            if ($k === '') continue;
+            foreach ($fields as $f) {
+                if (trim((string)($profiles[$k][$f] ?? '')) === '' && trim((string)($r[$f] ?? '')) !== '') $profiles[$k][$f] = $r[$f];
+            }
+        }
+    }
+    return $profiles;
+}
+
+function exportCardLabel($brand, $last4) {
+    return $last4 !== '' && $last4 !== null ? (($brand ?: 'Card') . ' ****' . $last4) : '';
+}
+
+function exportCsvHeader($out) {
+    fputcsv($out, ['Date', 'Customer', 'Phone', 'Email', 'Address', 'City', 'State', 'Zip', 'Card', 'Amount', 'Frequency', 'Status', 'Decline Reason', 'Description', 'Transaction ID']);
+}
+
+// $r: record with clientName/client* fields; empty contact fields fall back to the customer's profile
+function exportCsvRow($out, $date, $r, $profiles, $card, $amount, $frequency, $status, $reason, $description, $txnId) {
+    $p = $profiles[exportCustomerKey($r['clientName'] ?? '')] ?? [];
+    $get = function($f) use ($r, $p) { $v = trim((string)($r[$f] ?? '')); return $v !== '' ? $v : (string)($p[$f] ?? ''); };
+    if ($card === '') $card = exportCardLabel($p['cardBrand'] ?? '', $p['cardLast4'] ?? '');
+    fputcsv($out, array_map('exportCsvCell', [
+        $date,
+        trim((string)($r['clientName'] ?? '')) ?: 'Walk-in',
+        formatPhone($get('clientPhone')),
+        $get('clientEmail'),
+        $get('clientAddress'), $get('clientCity'), $get('clientState'), $get('clientZip'),
+        $card,
+        number_format(floatval($amount), 2, '.', ''),
+        $frequency,
+        $status,
+        $reason,
+        $description,
+        $txnId,
+    ]));
+}
+
 if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) {
     $type = $_GET['type'] ?? 'transactions';
-    if ($type === 'transactions') {
+    $exportWithTime = ($_GET['time'] ?? '1') !== '0';
+    $exportStart = function($name) {
         header('Content-Type: text/csv');
-        header('Content-Disposition: attachment; filename="transactions_' . date('Y-m-d') . '.csv"');
+        header('Content-Disposition: attachment; filename="' . $name . '_' . date('Y-m-d') . '.csv"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Address', 'City', 'State', 'Zip', 'Description', 'Card', 'Amount', 'Source', 'Status', 'Decline Reason']);
-        $txns = getTransactions();
+        exportCsvHeader($out);
+        return $out;
+    };
+    if (in_array($type, ['transactions', 'customers', 'schedule', 'upcoming'], true)) {
+        $allTxns = getTransactions();
+        $allAutopays = getAutopays();
+        $profiles = exportCustomerProfiles($allTxns, $allAutopays, getSavedCards());
+        $apById = [];
+        foreach ($allAutopays as $ap) if (!empty($ap['id'])) $apById[$ap['id']] = $ap;
+    }
+    if ($type === 'transactions') {
+        $out = $exportStart('transactions');
+        $txns = $allTxns;
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
-            fputcsv($out, [
-                date('Y-m-d H:i', strtotime($t['timestamp'] ?? 'now')),
-                $t['id'] ?? '',
-                $t['clientName'] ?? 'Walk-in',
-                formatPhone($t['clientPhone'] ?? ''),
-                $t['clientEmail'] ?? '',
-                $t['clientAddress'] ?? '', $t['clientCity'] ?? '', $t['clientState'] ?? '', $t['clientZip'] ?? '',
-                $t['description'] ?? '',
-                ($t['cardBrand'] ?? '') . ' ****' . ($t['cardLast4'] ?? ''),
-                number_format($t['amount'] ?? 0, 2, '.', ''),
-                $t['source'] ?? 'manual',
+            $ap = $apById[$t['subscriptionId'] ?? ''] ?? null;
+            exportCsvRow($out,
+                exportDateTime($t['timestamp'] ?? '', $exportWithTime),
+                $t, $profiles,
+                exportCardLabel($t['cardBrand'] ?? '', $t['cardLast4'] ?? ''),
+                $t['amount'] ?? 0,
+                $ap ? ($ap['frequency'] ?? 'monthly') : (!empty($t['subscriptionId']) ? 'autopay' : 'one-time'),
                 $t['status'] ?? '',
                 ($t['status'] ?? '') === 'declined' ? ($t['error'] ?? '') : '',
-            ]);
+                $t['description'] ?? '',
+                $t['id'] ?? ''
+            );
         }
         fclose($out);
         exit;
     }
     if ($type === 'customers') {
-        header('Content-Type: text/csv');
-        header('Content-Disposition: attachment; filename="customers_' . date('Y-m-d') . '.csv"');
-        $out = fopen('php://output', 'w');
-        fputcsv($out, ['Customer', 'Email', 'Phone', 'Address', 'City', 'State', 'Zip', 'Total Charges', 'Total Amount', 'Autopay Status']);
-        // Build customer list same as the main page
-        $txns = getTransactions();
-        $autopays = getAutopays();
-        $savedCards = getSavedCards();
-        $custMap = [];
-        foreach ($txns as $t) {
+        $out = $exportStart('customers');
+        $deleted = function_exists('getDeletedCustomerKeys') ? array_fill_keys(getDeletedCustomerKeys(), true) : [];
+        $isDeleted = function($name) use ($deleted) { return function_exists('customerDeletionKey') && isset($deleted[customerDeletionKey($name)]); };
+        $custs = [];
+        foreach ($allTxns as $t) {
             $nm = trim($t['clientName'] ?? '');
-            if (!$nm) continue;
-            if (!isset($custMap[$nm])) $custMap[$nm] = ['name'=>$nm,'email'=>'','phone'=>'','address'=>'','city'=>'','state'=>'','zip'=>'','count'=>0,'total'=>0,'apStatus'=>'none'];
-            $custMap[$nm]['count']++;
-            $custMap[$nm]['total'] += floatval($t['amount'] ?? 0);
-            if (empty($custMap[$nm]['email']) && !empty($t['clientEmail'])) $custMap[$nm]['email'] = $t['clientEmail'];
-            if (empty($custMap[$nm]['phone']) && !empty($t['clientPhone'])) $custMap[$nm]['phone'] = $t['clientPhone'];
-            if (empty($custMap[$nm]['address']) && !empty($t['clientAddress'])) $custMap[$nm]['address'] = $t['clientAddress'];
-            if (empty($custMap[$nm]['city']) && !empty($t['clientCity'])) $custMap[$nm]['city'] = $t['clientCity'];
-            if (empty($custMap[$nm]['state']) && !empty($t['clientState'])) $custMap[$nm]['state'] = $t['clientState'];
-            if (empty($custMap[$nm]['zip']) && !empty($t['clientZip'])) $custMap[$nm]['zip'] = $t['clientZip'];
+            if ($nm === '' || $isDeleted($nm)) continue;
+            $k = exportCustomerKey($nm);
+            if (!isset($custs[$k])) $custs[$k] = ['name' => $nm, 'last' => null, 'ap' => null];
+            if ($custs[$k]['last'] === null || strcmp($t['timestamp'] ?? '', $custs[$k]['last']['timestamp'] ?? '') > 0) $custs[$k]['last'] = $t;
         }
-        foreach ($autopays as $a) {
-            $nm = trim($a['clientName'] ?? '');
-            if (!$nm) continue;
-            if (!isset($custMap[$nm])) $custMap[$nm] = ['name'=>$nm,'email'=>'','phone'=>'','address'=>'','city'=>'','state'=>'','zip'=>'','count'=>0,'total'=>0,'apStatus'=>'none'];
-            if ($a['status'] === 'active') $custMap[$nm]['apStatus'] = 'Auto';
-            elseif ($a['status'] === 'paused' && $custMap[$nm]['apStatus'] !== 'Auto') $custMap[$nm]['apStatus'] = 'Paused';
-            elseif ($a['status'] === 'failed' && !in_array($custMap[$nm]['apStatus'], ['Auto','Paused'])) $custMap[$nm]['apStatus'] = 'Failed';
+        foreach ($allAutopays as $ap) {
+            $nm = trim($ap['clientName'] ?? '');
+            if ($nm === '' || $isDeleted($nm)) continue;
+            $k = exportCustomerKey($nm);
+            if (!isset($custs[$k])) $custs[$k] = ['name' => $nm, 'last' => null, 'ap' => null];
+            if (($ap['status'] ?? '') === 'active' || $custs[$k]['ap'] === null) $custs[$k]['ap'] = $ap;
         }
-        foreach ($savedCards as $sc) {
-            $nm = trim($sc['clientName'] ?? '');
-            if (!$nm || !isset($custMap[$nm])) continue;
-            if (empty($custMap[$nm]['email']) && !empty($sc['clientEmail'])) $custMap[$nm]['email'] = $sc['clientEmail'];
-            if (empty($custMap[$nm]['phone']) && !empty($sc['clientPhone'])) $custMap[$nm]['phone'] = $sc['clientPhone'];
+        uasort($custs, function($a, $b) { return strcasecmp($a['name'], $b['name']); });
+        foreach ($custs as $k => $c) {
+            $t = $c['last'] ?? [];
+            $ap = $c['ap'];
+            $p = $profiles[$k] ?? [];
+            exportCsvRow($out,
+                exportDateTime($t['timestamp'] ?? '', $exportWithTime),
+                array_merge(['clientName' => $c['name']], $t), $profiles,
+                exportCardLabel($p['cardBrand'] ?? ($t['cardBrand'] ?? ''), $p['cardLast4'] ?? ($t['cardLast4'] ?? '')),
+                $t['amount'] ?? 0,
+                ($ap && ($ap['status'] ?? '') === 'active') ? ($ap['frequency'] ?? 'monthly') : '',
+                $t['status'] ?? '',
+                ($t['status'] ?? '') === 'declined' ? ($t['error'] ?? '') : '',
+                $t['description'] ?? '',
+                $t['id'] ?? ''
+            );
         }
-        foreach ($custMap as $c) {
-            fputcsv($out, [
-                $c['name'],
-                $c['email'],
-                formatPhone($c['phone']),
-                $c['address'], $c['city'], $c['state'], $c['zip'],
-                $c['count'],
-                number_format($c['total'], 2, '.', ''),
-                $c['apStatus'] === 'none' ? '' : $c['apStatus'],
-            ]);
+        fclose($out);
+        exit;
+    }
+    if ($type === 'schedule') {
+        $out = $exportStart('autopay_schedule');
+        $todayDt = date('Y-m-d');
+        $endDt = date('Y-m-d', strtotime('+60 days'));
+        $rows = [];
+        foreach ($allAutopays as $ap) {
+            if (($ap['status'] ?? '') !== 'active') continue;
+            $freq = $ap['frequency'] ?? 'monthly';
+            $current = $ap['nextCharge'] ?? '';
+            if (!$current) continue;
+            $guard = 0;
+            while ($current <= $endDt && $guard < 400) {
+                $guard++;
+                if ($current >= $todayDt) $rows[] = ['date' => $current, 'ap' => $ap];
+                if ($freq === 'weekly') $current = date('Y-m-d', strtotime($current . ' +7 days'));
+                elseif ($freq === 'biweekly') $current = date('Y-m-d', strtotime($current . ' +14 days'));
+                elseif ($freq === 'quarterly') $current = date('Y-m-d', strtotime($current . ' +3 months'));
+                else $current = date('Y-m-d', strtotime($current . ' +1 month'));
+            }
+        }
+        usort($rows, function($a, $b) { return strcmp($a['date'], $b['date']); });
+        foreach ($rows as $r) {
+            $ap = $r['ap'];
+            exportCsvRow($out, $r['date'], $ap, $profiles,
+                exportCardLabel($ap['cardBrand'] ?? '', $ap['cardLast4'] ?? ''),
+                $ap['amount'] ?? 0, $ap['frequency'] ?? 'monthly', 'Scheduled', '', $ap['description'] ?? '', '');
+        }
+        fclose($out);
+        exit;
+    }
+    if ($type === 'upcoming') {
+        $out = $exportStart('upcoming_charges');
+        $subs = [];
+        foreach ($allAutopays as $ap) {
+            if (($ap['status'] ?? '') === 'active' && !empty($ap['nextCharge'])) $subs[] = $ap;
+        }
+        usort($subs, function($a, $b) { return strcmp($a['nextCharge'] ?? '9999-99-99', $b['nextCharge'] ?? '9999-99-99'); });
+        foreach ($subs as $us) {
+            $hasCard = !empty($us['encryptedCard']) || !empty($us['cardLast4']);
+            exportCsvRow($out, $us['nextCharge'], $us, $profiles,
+                exportCardLabel($us['cardBrand'] ?? '', $us['cardLast4'] ?? ''),
+                $us['amount'] ?? 0, $us['frequency'] ?? 'monthly', $hasCard ? 'Ready' : 'No Card', '', $us['description'] ?? '', '');
         }
         fclose($out);
         exit;

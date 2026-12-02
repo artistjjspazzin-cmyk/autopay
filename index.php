@@ -1276,7 +1276,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['action']) && $_GET['ac
         $currentId = session_id();
         $sessions = getActiveSessions();
         foreach ($sessions as &$s) {
-            if ($s['sessionId'] !== $currentId && $s['status'] === 'active') {
+            if ($s['sessionId'] !== $currentId && ($s['status'] ?? '') !== 'kicked') {
                 $s['status'] = 'kicked';
                 $s['kickedAt'] = date('c');
             }

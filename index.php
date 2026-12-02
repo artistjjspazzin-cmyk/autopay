@@ -2416,9 +2416,9 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 </div>
             </div>
             <div class="card">
-                <h2>Client Information</h2>
+                <h2>Customer Information</h2>
                 <div class="form-group" style="position: relative;">
-                    <label>Client Name</label>
+                    <label>Customer Name</label>
                     <input type="text" id="clientName" placeholder="First Last" autocomplete="off">
                     <div id="clientSuggestions" class="autocomplete-dropdown" style="display:none;"></div>
                 </div>

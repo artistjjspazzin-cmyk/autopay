@@ -1805,6 +1805,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
 }
 
 // CSV export (GET, outside POST block)
+function transactionFilterParams() {
+    $valid = function($v) {
+        $v = (string)$v;
+        return (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) ? $v : '';
+    };
+    $from = $valid($_GET['from'] ?? ($_GET['date'] ?? ''));
+    $to = $valid($_GET['to'] ?? ($_GET['date'] ?? ''));
+    if ($from === '') $from = $to;
+    if ($to === '') $to = $from;
+    if ($from > $to) { $tmp = $from; $from = $to; $to = $tmp; }
+    $status = in_array($_GET['status'] ?? '', ['approved', 'refunded', 'declined'], true) ? $_GET['status'] : '';
+    return ['from' => $from, 'to' => $to, 'status' => $status];
+}
+
+function filterTransactions($txns, $f) {
+    return array_values(array_filter($txns, function($t) use ($f) {
+        if ($f['status'] !== '' && ($t['status'] ?? '') !== $f['status']) return false;
+        if ($f['from'] !== '') {
+            $d = easternDate($t['timestamp'] ?? '');
+            if ($d < $f['from'] || $d > $f['to']) return false;
+        }
+        return true;
+    }));
+}
+
 function easternDate($timestamp) {
     try { return (new DateTime((string)$timestamp))->setTimezone(new DateTimeZone('America/New_York'))->format('Y-m-d'); }
     catch (Exception $e) { return substr((string)$timestamp, 0, 10); }
@@ -1818,10 +1843,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         $out = fopen('php://output', 'w');
         fputcsv($out, ['Date', 'Transaction ID', 'Client', 'Phone', 'Email', 'Description', 'Card', 'Amount', 'Source', 'Status']);
         $txns = getTransactions();
-        $exportDate = (string)($_GET['date'] ?? '');
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exportDate)) {
-            $txns = array_filter($txns, function($t) use ($exportDate) { return easternDate($t['timestamp'] ?? '') === $exportDate; });
-        }
+        $txns = filterTransactions($txns, transactionFilterParams());
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
             fputcsv($out, [
@@ -2567,15 +2589,12 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             $dashMonth30 = date('Y-m-d', strtotime('+30 days'));
             $dashDueWeek = 0; $dashDueWeekAmt = 0;
             $dashDue30 = 0; $dashDue30Amt = 0;
-            $dashDate = (string)($_GET['date'] ?? '');
-            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dashDate, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) $dashDate = '';
-            if ($dashDate !== '') {
-                $dashRows = array_values(array_filter($allTxns, function($t) use ($dashDate) { return easternDate($t['timestamp'] ?? '') === $dashDate; }));
-                $dashDateApproved = array_filter($dashRows, function($t) { return ($t['status'] ?? '') === 'approved'; });
-                $dashDateTotal = array_sum(array_map(function($t) { return floatval($t['amount'] ?? 0); }, $dashDateApproved));
-            } else {
-                $dashRows = array_slice($allTxns, 0, 25);
-            }
+            $dashFilter = transactionFilterParams();
+            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '';
+            $dashRows = $dashFiltered ? filterTransactions($allTxns, $dashFilter) : array_slice($allTxns, 0, 25);
+            $dashSumStatus = $dashFilter['status'] !== '' ? $dashFilter['status'] : 'approved';
+            $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { return ($t['status'] ?? '') === $dashSumStatus ? floatval($t['amount'] ?? 0) : 0; }, $dashRows));
+            $dashQuery = http_build_query(array_filter($dashFilter, 'strlen'));
             $dashMadeToday = 0; $dashMadeTodayCount = 0;
             foreach ($allTxns as $t) {
                 if (($t['status'] ?? '') === 'approved' && easternDate($t['timestamp'] ?? '') === $todayStr) { $dashMadeToday += floatval($t['amount'] ?? 0); $dashMadeTodayCount++; }
@@ -2609,15 +2628,22 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h2 style="margin:0;"><?php if ($dashDate !== ''): ?>Transactions on <?= date('M j, Y', strtotime($dashDate)) ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashDateTotal, 2) ?> approved</span><?php else: ?>Recent Transactions<?php endif; ?></h2>
-                    <form method="get" style="display:flex; align-items:center; gap:8px; margin-left:auto; margin-right:10px;">
-                        <input type="date" name="date" value="<?= htmlspecialchars($dashDate) ?>" max="<?= $todayStr ?>" onchange="this.form.submit()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
-                        <?php if ($dashDate !== ''): ?><a href="?" style="font-size:12px; color:#2563eb; text-decoration:none;">Show recent</a><?php endif; ?>
+                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
+                    <form method="get" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; margin-right:10px; font-size:12px; color:#6b7280;">
+                        From <input type="date" name="from" value="<?= htmlspecialchars($dashFilter['from']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                        To <input type="date" name="to" value="<?= htmlspecialchars($dashFilter['to']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                        <select name="status" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                            <?php foreach (['' => 'All statuses', 'approved' => 'Approved', 'refunded' => 'Refunded', 'declined' => 'Declined'] as $sv => $sl): ?>
+                            <option value="<?= $sv ?>"<?= $dashFilter['status'] === $sv ? ' selected' : '' ?>><?= $sl ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="submit" class="btn-primary" style="font-size:12px; padding:6px 12px;">Show</button>
+                        <?php if ($dashFiltered): ?><a href="?" style="font-size:12px; color:#2563eb; text-decoration:none;">Clear</a><?php endif; ?>
                     </form>
-                    <a href="?action=export_csv&type=transactions<?= $dashDate !== '' ? '&date=' . urlencode($dashDate) : '' ?>" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                    <a href="?action=export_csv&type=transactions<?= $dashQuery !== '' ? '&' . htmlspecialchars($dashQuery) : '' ?>" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
                 </div>
                 <?php if (empty($dashRows)): ?>
-                    <div class="empty"><p><?= $dashDate !== '' ? 'No transactions on this date.' : 'No transactions yet.' ?></p></div>
+                    <div class="empty"><p><?= $dashFiltered ? 'No transactions match these filters.' : 'No transactions yet.' ?></p></div>
                 <?php else: ?>
                     <div class="table-wrap">
                         <table id="dashRecentTable">

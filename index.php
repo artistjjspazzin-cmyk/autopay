@@ -2655,6 +2655,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                 <th style="cursor:pointer;" onclick="sortDashTable(4)">Amount</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(5)">Source</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(6)">Status</th>
+                                <th>Card</th>
                                 <th>Action</th>
                             </tr></thead>
                             <tbody>
@@ -2674,6 +2675,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                     <td style="color:#1a1a2e; font-weight:600;">$<?= number_format($t['amount'], 2) ?></td>
                                     <td><?php $src = $t['source'] ?? 'manual'; if ($src === 'autopay'): ?><span class="badge badge-autopay">Autopay</span><?php elseif ($src === 'JJ'): ?><span class="badge" style="background:#7c3aed; color:#fff;">JJ</span><?php else: ?>Manual<?php endif; ?></td>
                                     <td><span class="badge badge-<?= $t['status'] ?>"><?= ucfirst($t['status']) ?></span></td>
+                                    <td style="font-size:12px; white-space:nowrap;"><?= !empty($t['cardLast4']) ? htmlspecialchars(($t['cardBrand'] ?? '') ?: 'Card') . ' ****' . htmlspecialchars($t['cardLast4']) : '<span style="color:#9ca3af;">—</span>' ?></td>
                                     <td><button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick='openTxnEditModal(<?= $txnJson ?>)'>Edit</button></td>
                                 </tr>
                             <?php endforeach; ?>

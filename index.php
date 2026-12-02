@@ -3001,6 +3001,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                     <td style="padding:9px 14px; white-space:nowrap;"><?= htmlspecialchars($d['nextCharge'] ?? '') ?></td>
                                     <td style="padding:9px 14px; white-space:nowrap;"><?= htmlspecialchars(substr((string)($d['createdAt'] ?? ''), 0, 10)) ?></td>
                                     <td style="padding:9px 14px; text-align:center; white-space:nowrap;">
+                                        <button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick="editScheduleItem(<?= htmlspecialchars(json_encode((string)($d['id'] ?? '')), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode((string)($d['clientName'] ?? '')), ENT_QUOTES) ?>, <?= floatval($d['amount'] ?? 0) ?>, <?= htmlspecialchars(json_encode((string)($d['nextCharge'] ?? '')), ENT_QUOTES) ?>)">Edit</button>
                                         <button class="edit-btn" style="font-size:11px; padding:4px 10px;" onclick="if(confirm('Pause this autopay?')) pauseAutopay('<?= htmlspecialchars($d['id'] ?? '', ENT_QUOTES) ?>')">Pause</button>
                                         <button class="edit-btn" style="font-size:11px; padding:4px 10px; color:#dc2626;" onclick="cancelAutopay('<?= htmlspecialchars($d['id'] ?? '', ENT_QUOTES) ?>')">Cancel</button>
                                     </td>

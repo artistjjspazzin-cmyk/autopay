@@ -2117,7 +2117,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
         body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #f0f2f5; color: #1a1a2e; min-height: 100vh; -webkit-font-smoothing: antialiased; }
 
         /* Layout */
-        .app { max-width: 1060px; margin: 0 auto; padding: 28px 24px; }
+        .app { max-width: 1400px; margin: 0 auto; padding: 28px 24px; }
 
         /* Top Bar */
         .top-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; flex-wrap: wrap; gap: 12px; background: #ffffff; padding: 18px 24px; border-radius: 14px; border: 1px solid #e2e5ea; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
@@ -2667,7 +2667,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                     </div>
 
                     <!-- Table -->
-                    <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; overflow:hidden;">
+                    <div style="background:#fff; border:1px solid #e2e8f0; border-radius:10px; overflow-x:auto;">
                         <table style="width:100%; border-collapse:collapse; font-size:13px;" id="upcomingTable">
                             <thead>
                                 <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">

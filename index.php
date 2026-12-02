@@ -1816,12 +1816,14 @@ function transactionFilterParams() {
     if ($to === '') $to = $from;
     if ($from > $to) { $tmp = $from; $from = $to; $to = $tmp; }
     $status = in_array($_GET['status'] ?? '', ['approved', 'refunded', 'declined'], true) ? $_GET['status'] : '';
-    return ['from' => $from, 'to' => $to, 'status' => $status];
+    $name = trim(preg_replace('/\s+/', ' ', substr((string)($_GET['name'] ?? ''), 0, 100)));
+    return ['from' => $from, 'to' => $to, 'status' => $status, 'name' => $name];
 }
 
 function filterTransactions($txns, $f) {
     return array_values(array_filter($txns, function($t) use ($f) {
         if ($f['status'] !== '' && ($t['status'] ?? '') !== $f['status']) return false;
+        if (($f['name'] ?? '') !== '' && stripos(preg_replace('/\s+/', ' ', (string)($t['clientName'] ?? '')), $f['name']) === false) return false;
         if ($f['from'] !== '') {
             $d = easternDate($t['timestamp'] ?? '');
             if ($d < $f['from'] || $d > $f['to']) return false;
@@ -2530,6 +2532,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 <input type="month" id="schedFrom" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
                 <label style="font-size:12px; font-weight:600; color:#374151;">To:</label>
                 <input type="month" id="schedTo" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
+                <input type="search" id="schedName" oninput="filterSchedule()" placeholder="Search customer name" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; width:200px;">
             </div>
             <?php if (empty($apCalendar)): ?>
                 <div class="empty"><div class="icon">&#128197;</div><p>No upcoming autopay charges scheduled.</p></div>
@@ -2590,7 +2593,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             $dashDueWeek = 0; $dashDueWeekAmt = 0;
             $dashDue30 = 0; $dashDue30Amt = 0;
             $dashFilter = transactionFilterParams();
-            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '';
+            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '' || $dashFilter['name'] !== '';
             $dashRows = $dashFiltered ? filterTransactions($allTxns, $dashFilter) : array_slice($allTxns, 0, 25);
             $dashSumStatus = $dashFilter['status'] !== '' ? $dashFilter['status'] : 'approved';
             $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { if (($t['status'] ?? '') !== $dashSumStatus) return 0; return floatval($dashSumStatus === 'refunded' ? ($t['refundAmount'] ?? $t['amount'] ?? 0) : ($t['amount'] ?? 0)); }, $dashRows));
@@ -2628,8 +2631,9 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
+                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?><?php if ($dashFilter['name'] !== ''): ?> for &ldquo;<?= htmlspecialchars($dashFilter['name']) ?>&rdquo;<?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
                     <form method="get" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; margin-right:10px; font-size:12px; color:#6b7280;">
+                        <input type="search" name="name" value="<?= htmlspecialchars($dashFilter['name']) ?>" placeholder="Search customer name" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px; width:170px;">
                         From <input type="date" name="from" value="<?= htmlspecialchars($dashFilter['from']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
                         To <input type="date" name="to" value="<?= htmlspecialchars($dashFilter['to']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
                         <select name="status" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
@@ -5358,6 +5362,7 @@ function filterSchedule() {
         let show = true;
         if (from && ym < from) show = false;
         if (to && ym > to) show = false;
+        if (q && !(r.dataset.schedName || '').includes(q)) show = false;
         r.style.display = show ? '' : 'none';
     });
 }

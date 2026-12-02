@@ -2554,23 +2554,29 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                     $dashUpcoming[] = ['nextCharge' => $nextCharge, 'amount' => floatval($ap['amount'] ?? 0)];
                 }
             }
-            $dashToday = date('Y-m-d');
             $dashWeekEnd = date('Y-m-d', strtotime('+7 days'));
             $dashMonth30 = date('Y-m-d', strtotime('+30 days'));
-            $dashDueToday = 0; $dashDueTodayAmt = 0;
             $dashDueWeek = 0; $dashDueWeekAmt = 0;
             $dashDue30 = 0; $dashDue30Amt = 0;
+            $dashDate = (string)($_GET['date'] ?? '');
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dashDate, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) $dashDate = '';
+            if ($dashDate !== '') {
+                $dashRows = array_values(array_filter($allTxns, function($t) use ($dashDate) { return substr($t['timestamp'] ?? '', 0, 10) === $dashDate; }));
+                $dashDateApproved = array_filter($dashRows, function($t) { return ($t['status'] ?? '') === 'approved'; });
+                $dashDateTotal = array_sum(array_map(function($t) { return floatval($t['amount'] ?? 0); }, $dashDateApproved));
+            } else {
+                $dashRows = array_slice($allTxns, 0, 25);
+            }
             foreach ($dashUpcoming as $us) {
-                if ($us['nextCharge'] <= $dashToday) { $dashDueToday++; $dashDueTodayAmt += $us['amount']; }
                 if ($us['nextCharge'] <= $dashWeekEnd) { $dashDueWeek++; $dashDueWeekAmt += $us['amount']; }
                 if ($us['nextCharge'] <= $dashMonth30) { $dashDue30++; $dashDue30Amt += $us['amount']; }
             }
             ?>
             <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:24px;">
                 <div style="background:#fef3c7; border:1px solid #f59e0b; border-radius:10px; padding:14px; text-align:center;">
-                    <div style="font-size:22px; font-weight:700; color:#d97706;"><?= $dashDueToday ?></div>
-                    <div style="font-size:11px; color:#92400e; margin-top:2px;">Due Today</div>
-                    <div style="font-size:13px; font-weight:600; color:#d97706; margin-top:4px;">$<?= number_format($dashDueTodayAmt, 2) ?></div>
+                    <div style="font-size:22px; font-weight:700; color:#d97706;">$<?= number_format($todayTotal, 2) ?></div>
+                    <div style="font-size:11px; color:#92400e; margin-top:2px;">Made Today</div>
+                    <div style="font-size:13px; font-weight:600; color:#d97706; margin-top:4px;"><?= $todayCount ?> payment<?= $todayCount !== 1 ? 's' : '' ?></div>
                 </div>
                 <div style="background:#dbeafe; border:1px solid #3b82f6; border-radius:10px; padding:14px; text-align:center;">
                     <div style="font-size:22px; font-weight:700; color:#2563eb;"><?= $dashDueWeek ?></div>
@@ -2590,11 +2596,15 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h2 style="margin:0;">Recent Transactions</h2>
+                    <h2 style="margin:0;"><?php if ($dashDate !== ''): ?>Transactions on <?= date('M j, Y', strtotime($dashDate)) ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashDateTotal, 2) ?> approved</span><?php else: ?>Recent Transactions<?php endif; ?></h2>
+                    <form method="get" style="display:flex; align-items:center; gap:8px; margin-left:auto; margin-right:10px;">
+                        <input type="date" name="date" value="<?= htmlspecialchars($dashDate) ?>" max="<?= date('Y-m-d') ?>" onchange="this.form.submit()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
+                        <?php if ($dashDate !== ''): ?><a href="?" style="font-size:12px; color:#2563eb; text-decoration:none;">Show recent</a><?php endif; ?>
+                    </form>
                     <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
                 </div>
-                <?php if (empty($allTxns)): ?>
-                    <div class="empty"><p>No transactions yet.</p></div>
+                <?php if (empty($dashRows)): ?>
+                    <div class="empty"><p><?= $dashDate !== '' ? 'No transactions on this date.' : 'No transactions yet.' ?></p></div>
                 <?php else: ?>
                     <div class="table-wrap">
                         <table id="dashRecentTable">
@@ -2609,7 +2619,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                 <th>Action</th>
                             </tr></thead>
                             <tbody>
-                            <?php foreach (array_slice($allTxns, 0, 25) as $t):
+                            <?php foreach ($dashRows as $t):
                                 $txnJson = htmlspecialchars(json_encode([
                                     'id' => $t['id'] ?? '', 'clientName' => $t['clientName'] ?? '', 'clientPhone' => $t['clientPhone'] ?? '',
                                     'clientEmail' => $t['clientEmail'] ?? '', 'amount' => $t['amount'] ?? 0, 'description' => $t['description'] ?? '',

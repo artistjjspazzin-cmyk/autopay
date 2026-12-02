@@ -1816,12 +1816,14 @@ function transactionFilterParams() {
     if ($to === '') $to = $from;
     if ($from > $to) { $tmp = $from; $from = $to; $to = $tmp; }
     $status = in_array($_GET['status'] ?? '', ['approved', 'refunded', 'declined'], true) ? $_GET['status'] : '';
-    return ['from' => $from, 'to' => $to, 'status' => $status];
+    $name = trim(preg_replace('/\s+/', ' ', substr((string)($_GET['name'] ?? ''), 0, 100)));
+    return ['from' => $from, 'to' => $to, 'status' => $status, 'name' => $name];
 }
 
 function filterTransactions($txns, $f) {
     return array_values(array_filter($txns, function($t) use ($f) {
         if ($f['status'] !== '' && ($t['status'] ?? '') !== $f['status']) return false;
+        if (($f['name'] ?? '') !== '' && stripos(preg_replace('/\s+/', ' ', (string)($t['clientName'] ?? '')), $f['name']) === false) return false;
         if ($f['from'] !== '') {
             $d = easternDate($t['timestamp'] ?? '');
             if ($d < $f['from'] || $d > $f['to']) return false;
@@ -2527,9 +2529,12 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
         <div class="tab-panel" id="panel-schedule">
             <div class="toolbar" style="margin-bottom:14px;">
                 <label style="font-size:12px; font-weight:600; color:#374151;">From:</label>
-                <input type="month" id="schedFrom" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
+                <input type="date" id="schedFrom" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
                 <label style="font-size:12px; font-weight:600; color:#374151;">To:</label>
-                <input type="month" id="schedTo" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
+                <input type="date" id="schedTo" onchange="filterSchedule()" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px;">
+                <input type="search" id="schedName" oninput="filterSchedule()" placeholder="Search customer name" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:13px; width:200px;">
+                <button type="button" class="edit-btn" style="font-size:12px; padding:6px 12px;" onclick="document.getElementById('schedFrom').value='';document.getElementById('schedTo').value='';document.getElementById('schedName').value='';filterSchedule();">Clear</button>
+                <span id="schedCount" style="font-size:12px; color:#6b7280;"></span>
             </div>
             <?php if (empty($apCalendar)): ?>
                 <div class="empty"><div class="icon">&#128197;</div><p>No upcoming autopay charges scheduled.</p></div>
@@ -2551,7 +2556,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                             $dateLabel = date('m/d', strtotime($day['date']));
                         ?>
                             <?php foreach ($day['customers'] as $i => $ap): ?>
-                            <tr style="border-bottom:1px solid #f1f5f9;" data-sched-date="<?= $day['date'] ?>">
+                            <tr style="border-bottom:1px solid #f1f5f9;" data-sched-date="<?= $day['date'] ?>" data-sched-name="<?= htmlspecialchars(strtolower(trim(preg_replace('/\s+/', ' ', (string)($ap['clientName'] ?? ''))))) ?>" data-sched-amount="<?= floatval($ap['amount'] ?? 0) ?>">
                                 <td style="padding:9px 16px; color:#475569; white-space:nowrap;"><?= $dateLabel ?></td>
                                 <td style="padding:9px 16px; color:#1e293b; font-weight:500;"><?= htmlspecialchars($ap['clientName'] ?? 'Unknown') ?></td>
                                 <td style="padding:9px 16px; font-size:12px;"><?php $sph = $ap['clientPhone'] ?? ''; echo $sph ? '<a href="tel:' . htmlspecialchars(preg_replace('/[^0-9+]/', '', $sph)) . '" style="color:#2563eb;text-decoration:none;">' . htmlspecialchars(formatPhone($sph)) . '</a>' : ''; ?></td>
@@ -2590,7 +2595,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             $dashDueWeek = 0; $dashDueWeekAmt = 0;
             $dashDue30 = 0; $dashDue30Amt = 0;
             $dashFilter = transactionFilterParams();
-            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '';
+            $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '' || $dashFilter['name'] !== '';
             $dashRows = $dashFiltered ? filterTransactions($allTxns, $dashFilter) : array_slice($allTxns, 0, 25);
             $dashSumStatus = $dashFilter['status'] !== '' ? $dashFilter['status'] : 'approved';
             $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { if (($t['status'] ?? '') !== $dashSumStatus) return 0; return floatval($dashSumStatus === 'refunded' ? ($t['refundAmount'] ?? $t['amount'] ?? 0) : ($t['amount'] ?? 0)); }, $dashRows));
@@ -2628,8 +2633,9 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
+                    <h2 style="margin:0;"><?php if ($dashFiltered): ?><?= $dashFilter['status'] !== '' ? ucfirst($dashFilter['status']) . ' ' : '' ?>Transactions<?php if ($dashFilter['from'] !== ''): ?> <?= $dashFilter['from'] === $dashFilter['to'] ? 'on ' . date('M j, Y', strtotime($dashFilter['from'])) : date('M j, Y', strtotime($dashFilter['from'])) . ' – ' . date('M j, Y', strtotime($dashFilter['to'])) ?><?php endif; ?><?php if ($dashFilter['name'] !== ''): ?> for &ldquo;<?= htmlspecialchars($dashFilter['name']) ?>&rdquo;<?php endif; ?> <span style="font-size:13px; font-weight:500; color:#6b7280;">· <?= count($dashRows) ?> total · $<?= number_format($dashSum, 2) ?> <?= $dashSumStatus ?></span><?php else: ?>Recent Transactions<?php endif; ?></h2>
                     <form method="get" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto; margin-right:10px; font-size:12px; color:#6b7280;">
+                        <input type="search" name="name" value="<?= htmlspecialchars($dashFilter['name']) ?>" placeholder="Search customer name" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px; width:170px;">
                         From <input type="date" name="from" value="<?= htmlspecialchars($dashFilter['from']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
                         To <input type="date" name="to" value="<?= htmlspecialchars($dashFilter['to']) ?>" max="<?= $todayStr ?>" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
                         <select name="status" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
@@ -2902,7 +2908,10 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 <select id="txnFilter" onchange="filterTxns()"><option value="all">All Status</option><option value="approved">Approved</option><option value="declined">Declined</option><option value="refunded">Refunded</option></select>
                 <select id="txnSourceFilter" onchange="filterTxns()"><option value="all">All Sources</option><option value="manual">Manual</option><option value="autopay">Autopay</option><option value="JJ">JJ</option></select>
                 <select id="txnDateFilter" onchange="filterTxns()"><option value="all">All Time</option><option value="today">Today</option><option value="week">This Week</option><option value="month">This Month</option></select>
-                <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                <label style="font-size:12px; color:#6b7280;">From <input type="date" id="txnFrom" onchange="filterTxns()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;"></label>
+                <label style="font-size:12px; color:#6b7280;">To <input type="date" id="txnTo" onchange="filterTxns()" style="font-size:12px; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;"></label>
+                <button type="button" class="edit-btn" style="font-size:12px; padding:6px 12px;" onclick="document.getElementById('txnFrom').value='';document.getElementById('txnTo').value='';filterTxns();">Clear dates</button>
+                <a id="txnExport0" href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
             </div>
             <div class="card" style="padding: 0; overflow: hidden;">
                 <?php if (empty($allTxns)): ?>
@@ -2920,7 +2929,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                                     'cardBrand' => $t['cardBrand'] ?? '', 'cardLast4' => $t['cardLast4'] ?? '',
                                 ]), ENT_QUOTES);
                             ?>
-                                <tr data-status="<?= $t['status'] ?>" data-source="<?= $t['source'] ?? 'manual' ?>" data-date="<?= substr($t['timestamp'] ?? '', 0, 10) ?>" data-search="<?= strtolower(($t['clientName'] ?? '') . ' ' . ($t['description'] ?? '') . ' ' . ($t['id'] ?? '') . ' ' . ($t['clientEmail'] ?? '')) ?>">
+                                <tr data-status="<?= $t['status'] ?>" data-source="<?= $t['source'] ?? 'manual' ?>" data-date="<?= substr($t['timestamp'] ?? '', 0, 10) ?>" data-edate="<?= easternDate($t['timestamp'] ?? '') ?>" data-search="<?= strtolower(($t['clientName'] ?? '') . ' ' . ($t['description'] ?? '') . ' ' . ($t['id'] ?? '') . ' ' . ($t['clientEmail'] ?? '')) ?>">
                                     <td><?= date('M j, g:ia', strtotime($t['timestamp'] ?? 'now')) ?></td>
                                     <td style="font-family: monospace; font-size: 10px; color: #6b7080;"><?= htmlspecialchars(substr($t['id'] ?? '', 0, 14)) ?></td>
                                     <td style="color:#1a1a2e; font-weight:500;"><?= htmlspecialchars($t['clientName'] ?: 'Walk-in') ?></td>
@@ -4639,6 +4648,11 @@ function filterTxns() {
     const statusF = document.getElementById('txnFilter').value;
     const sourceF = document.getElementById('txnSourceFilter').value;
     const dateF = document.getElementById('txnDateFilter').value;
+    let fromF = (document.getElementById('txnFrom') || {}).value || '';
+    let toF = (document.getElementById('txnTo') || {}).value || '';
+    if (fromF && !toF) toF = fromF;
+    if (toF && !fromF) fromF = toF;
+    if (fromF > toF) { const tmp = fromF; fromF = toF; toF = tmp; }
     const now = new Date();
     const todayStr = now.toISOString().substring(0, 10);
     const ws = new Date(now); ws.setDate(now.getDate() - now.getDay() + 1);
@@ -4654,10 +4668,14 @@ function filterTxns() {
         if (dateF === 'today' && d !== todayStr) show = false;
         if (dateF === 'week' && d < weekStr) show = false;
         if (dateF === 'month' && !d.startsWith(monthStr)) show = false;
+        const ed = row.dataset.edate || d;
+        if (fromF && (ed < fromF || ed > toF)) show = false;
         row.style.display = show ? '' : 'none';
         if (show) vis++;
     });
     document.getElementById('txnCount').textContent = vis + ' transaction' + (vis !== 1 ? 's' : '') + ' shown';
+    const qs = (fromF ? '&from=' + fromF + '&to=' + toF : '') + (statusF !== 'all' ? '&status=' + encodeURIComponent(statusF) : '');
+    ['0', '1'].forEach(t => { const a = document.getElementById('txnExport' + t); if (a) a.href = '?action=export_csv&type=transactions' + qs + '&time=' + t; });
 }
 
 function toggleScheduleDay(el) {
@@ -5351,15 +5369,23 @@ async function doRefund(id, amount) {
 function filterSchedule() {
     const from = document.getElementById('schedFrom').value;
     const to = document.getElementById('schedTo').value;
+    const nameEl = document.getElementById('schedName');
+    const q = nameEl ? nameEl.value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+    const lo = from && to && from > to ? to : from;
+    const hi = from && to && from > to ? from : to;
+    let shown = 0, total = 0;
     document.querySelectorAll('#scheduleTable tbody tr[data-sched-date]').forEach(r => {
         const d = r.dataset.schedDate || '';
         if (!d) return;
-        const ym = d.substring(0, 7);
         let show = true;
-        if (from && ym < from) show = false;
-        if (to && ym > to) show = false;
+        if (lo && d < lo) show = false;
+        if (hi && d > hi) show = false;
+        if (q && !(r.dataset.schedName || '').includes(q)) show = false;
         r.style.display = show ? '' : 'none';
+        if (show && r.dataset.schedAmount !== undefined) { shown++; total += parseFloat(r.dataset.schedAmount); }
     });
+    const countEl = document.getElementById('schedCount');
+    if (countEl) countEl.textContent = (from || to || q) ? shown + ' charge' + (shown !== 1 ? 's' : '') + ' · $' + total.toFixed(2) : '';
 }
 
 function editScheduleItem(id, name, amount, date) {

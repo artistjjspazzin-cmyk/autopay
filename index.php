@@ -44,6 +44,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'admin_login' && $_SERVER['REQ
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'admin_logout') {
+    if (!empty($_SESSION['admin_auth'])) endSession(session_id(), 'ended');
     session_destroy();
     header('Location: /');
     exit;
@@ -429,6 +430,18 @@ function lookupGeoIP($ip) {
     return ['city' => 'Unknown', 'region' => '', 'country' => '', 'isp' => '', 'lat' => 0, 'lon' => 0];
 }
 
+function endSession($sessionId, $status) {
+    $sessions = getActiveSessions();
+    foreach ($sessions as &$s) {
+        if ($s['sessionId'] === $sessionId && ($s['status'] ?? '') === 'active') {
+            $s['status'] = $status;
+            $s['endedAt'] = date('c');
+        }
+    }
+    unset($s);
+    saveSessions($sessions);
+}
+
 function recordSession() {
     $sessionId = session_id();
     $ip = getClientIP();
@@ -442,6 +455,7 @@ function recordSession() {
         if ($s['sessionId'] === $sessionId) {
             $s['lastActive'] = date('c');
             $s['pageViews'] = ($s['pageViews'] ?? 0) + 1;
+            if (($s['status'] ?? '') !== 'kicked') { $s['status'] = 'active'; unset($s['endedAt']); }
             $found = true;
             break;
         }
@@ -467,6 +481,20 @@ function recordSession() {
             'status' => 'active',
         ];
     }
+    // A new login from the same browser and IP replaces that browser's earlier session;
+    // sessions idle past PHP's session lifetime have expired on the server.
+    $idleLimit = (int)ini_get('session.gc_maxlifetime') ?: 1440;
+    foreach ($sessions as &$s) {
+        if ($s['sessionId'] === $sessionId || ($s['status'] ?? '') !== 'active') continue;
+        if (!$found && ($s['ip'] ?? '') === $ip && ($s['userAgent'] ?? '') === $ua) {
+            $s['status'] = 'ended';
+            $s['endedAt'] = date('c');
+        } elseif (strtotime($s['lastActive'] ?? $s['loginTime'] ?? 'now') < time() - $idleLimit) {
+            $s['status'] = 'expired';
+            $s['endedAt'] = $s['lastActive'] ?? date('c');
+        }
+    }
+    unset($s);
     // Clean up sessions older than 30 days
     $sessions = array_values(array_filter($sessions, function($s) {
         return strtotime($s['lastActive'] ?? $s['loginTime'] ?? 'now') > strtotime('-30 days');
@@ -4997,7 +5025,11 @@ function renderSessions() {
             ? '<span style="display:inline-flex; align-items:center; gap:4px; background:#ecfdf5; color:#059669; border:1px solid #a7f3d0; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;"><span style="width:7px; height:7px; background:#059669; border-radius:50%; display:inline-block; animation:pulse 2s infinite;"></span> You</span>'
             : isActive
                 ? '<span style="display:inline-flex; align-items:center; gap:4px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;"><span style="width:7px; height:7px; background:#2563eb; border-radius:50%; display:inline-block;"></span> Active</span>'
-                : '<span style="display:inline-flex; align-items:center; gap:4px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;">Kicked</span>';
+                : s.status === 'ended'
+                    ? '<span style="display:inline-flex; align-items:center; gap:4px; background:#f3f4f6; color:#6b7280; border:1px solid #e5e7eb; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;">Logged out</span>'
+                    : s.status === 'expired'
+                        ? '<span style="display:inline-flex; align-items:center; gap:4px; background:#f3f4f6; color:#6b7280; border:1px solid #e5e7eb; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;">Expired</span>'
+                        : '<span style="display:inline-flex; align-items:center; gap:4px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700;">Kicked</span>';
 
         const location = [s.city, s.region, s.country].filter(Boolean).join(', ') || 'Unknown';
         const deviceIcon = s.device === 'Mobile' || s.device === 'iPhone' ? '📱' : s.device === 'Tablet' || s.device === 'iPad' ? '📱' : '💻';
@@ -5010,7 +5042,7 @@ function renderSessions() {
             ? '<span style="font-size:11px; color:#9ca3af; font-style:italic;">Current</span>'
             : isActive
                 ? `<button onclick="kickSession('${s.sessionId}')" style="background:#dc2626; color:#fff; border:none; padding:5px 12px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer;">Kick</button>`
-                : '<span style="font-size:11px; color:#9ca3af; font-style:italic;">Revoked</span>';
+                : `<span style="font-size:11px; color:#9ca3af; font-style:italic;">${s.status === 'kicked' ? 'Revoked' : 'Ended'}</span>`;
 
         return `<tr style="border-bottom:1px solid #f3f4f6; ${rowBg} cursor:pointer;" onclick="showSessionDetail('${s.sessionId}')">
             <td style="padding:10px 12px;">${statusBadge}</td>
@@ -5054,7 +5086,7 @@ function showSessionDetail(sessionId) {
 
     const detailItems = [
         { label: 'Session ID', value: `<code style="font-size:11px; word-break:break-all;">${s.sessionId}</code>` },
-        { label: 'Status', value: s.isCurrent ? '<span style="color:#059669; font-weight:700;">Current Session (You)</span>' : s.status === 'active' ? '<span style="color:#2563eb; font-weight:600;">Active</span>' : '<span style="color:#dc2626; font-weight:600;">Kicked</span>' },
+        { label: 'Status', value: s.isCurrent ? '<span style="color:#059669; font-weight:700;">Current Session (You)</span>' : s.status === 'active' ? '<span style="color:#2563eb; font-weight:600;">Active</span>' : s.status === 'ended' ? '<span style="color:#6b7280; font-weight:600;">Logged out</span>' : s.status === 'expired' ? '<span style="color:#6b7280; font-weight:600;">Expired</span>' : '<span style="color:#dc2626; font-weight:600;">Kicked</span>' },
         { label: 'IP Address', value: `<code style="font-weight:600;">${s.ip}</code>` },
         { label: 'City', value: s.city || 'N/A' },
         { label: 'Region', value: s.region || 'N/A' },
@@ -5069,6 +5101,7 @@ function showSessionDetail(sessionId) {
         { label: 'Page Views', value: s.pageViews || 0 },
     ];
     if (s.kickedAt) detailItems.push({ label: 'Kicked At', value: new Date(s.kickedAt).toLocaleString() });
+    if (s.endedAt) detailItems.push({ label: 'Ended At', value: new Date(s.endedAt).toLocaleString() });
 
     content.innerHTML = detailItems.map(d => `
         <div style="display:flex; justify-content:space-between; padding:8px 12px; background:#fff; border-radius:6px; border:1px solid #f3f4f6;">

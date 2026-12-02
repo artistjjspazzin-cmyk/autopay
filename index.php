@@ -2546,16 +2546,47 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
 
         <!-- TAB: Dashboard -->
         <div class="tab-panel active" id="panel-dashboard">
-            <div class="stats-grid">
-                <div class="stat-card green"><div class="stat-label">Today's Revenue</div><div class="stat-value">$<?= number_format($todayTotal, 2) ?></div><div class="stat-sub"><?= $todayCount ?> txn<?= $todayCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card blue"><div class="stat-label">This Week</div><div class="stat-value">$<?= number_format($weekTotal, 2) ?></div><div class="stat-sub"><?= $weekCount ?> txn<?= $weekCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card amber"><div class="stat-label">This Month</div><div class="stat-value">$<?= number_format($monthTotal, 2) ?></div><div class="stat-sub"><?= $monthCount ?> txn<?= $monthCount !== 1 ? 's' : '' ?></div></div>
-                <div class="stat-card"><div class="stat-label">All Time Revenue</div><div class="stat-value">$<?= number_format($allTotal, 2) ?></div><div class="stat-sub"><?= $allCount ?> total sales</div></div>
-                <div class="stat-card green"><div class="stat-label">Total Sales</div><div class="stat-value"><?= $approvedCount ?></div><div class="stat-sub">approved</div></div>
-                <div class="stat-card red"><div class="stat-label">Declined</div><div class="stat-value"><?= $declinedCount ?></div><div class="stat-sub">failed</div></div>
-                <div class="stat-card blue"><div class="stat-label">Customers</div><div class="stat-value"><?= count($customers) ?></div><div class="stat-sub">unique</div></div>
-                <div class="stat-card purple"><div class="stat-label">Total Autopay</div><div class="stat-value"><?= $activeAP + $pausedAP + $failedAP ?></div><div class="stat-sub"><?= $activeAP ?> active · <?= $pausedAP ?> paused · <?= $failedAP ?> failed</div></div>
-                <div class="stat-card purple"><div class="stat-label">Autopay Revenue</div><div class="stat-value">$<?= number_format($apRevenue, 2) ?></div><div class="stat-sub">collected</div></div>
+            <?php
+            $dashUpcoming = [];
+            foreach ($allAutopays as $ap) {
+                $nextCharge = trim((string)($ap['nextCharge'] ?? $ap['nextChargeDate'] ?? ''));
+                if (($ap['status'] ?? '') === 'active' && $nextCharge !== '') {
+                    $dashUpcoming[] = ['nextCharge' => $nextCharge, 'amount' => floatval($ap['amount'] ?? 0)];
+                }
+            }
+            $dashToday = date('Y-m-d');
+            $dashWeekEnd = date('Y-m-d', strtotime('+7 days'));
+            $dashMonth30 = date('Y-m-d', strtotime('+30 days'));
+            $dashDueToday = 0; $dashDueTodayAmt = 0;
+            $dashDueWeek = 0; $dashDueWeekAmt = 0;
+            $dashDue30 = 0; $dashDue30Amt = 0;
+            foreach ($dashUpcoming as $us) {
+                if ($us['nextCharge'] <= $dashToday) { $dashDueToday++; $dashDueTodayAmt += $us['amount']; }
+                if ($us['nextCharge'] <= $dashWeekEnd) { $dashDueWeek++; $dashDueWeekAmt += $us['amount']; }
+                if ($us['nextCharge'] <= $dashMonth30) { $dashDue30++; $dashDue30Amt += $us['amount']; }
+            }
+            ?>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:24px;">
+                <div style="background:#fef3c7; border:1px solid #f59e0b; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#d97706;"><?= $dashDueToday ?></div>
+                    <div style="font-size:11px; color:#92400e; margin-top:2px;">Due Today</div>
+                    <div style="font-size:13px; font-weight:600; color:#d97706; margin-top:4px;">$<?= number_format($dashDueTodayAmt, 2) ?></div>
+                </div>
+                <div style="background:#dbeafe; border:1px solid #3b82f6; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#2563eb;"><?= $dashDueWeek ?></div>
+                    <div style="font-size:11px; color:#1e40af; margin-top:2px;">This Week</div>
+                    <div style="font-size:13px; font-weight:600; color:#2563eb; margin-top:4px;">$<?= number_format($dashDueWeekAmt, 2) ?></div>
+                </div>
+                <div style="background:#d1fae5; border:1px solid #10b981; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#059669;"><?= $dashDue30 ?></div>
+                    <div style="font-size:11px; color:#065f46; margin-top:2px;">Next 30 Days</div>
+                    <div style="font-size:13px; font-weight:600; color:#059669; margin-top:4px;">$<?= number_format($dashDue30Amt, 2) ?></div>
+                </div>
+                <div style="background:#f3e8ff; border:1px solid #8b5cf6; border-radius:10px; padding:14px; text-align:center;">
+                    <div style="font-size:22px; font-weight:700; color:#7c3aed;"><?= count($dashUpcoming) ?></div>
+                    <div style="font-size:11px; color:#5b21b6; margin-top:2px;">Total Active</div>
+                    <div style="font-size:13px; font-weight:600; color:#7c3aed; margin-top:4px;">$<?= number_format(array_sum(array_column($dashUpcoming, 'amount')), 2) ?>/cycle</div>
+                </div>
             </div>
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">

@@ -1805,8 +1805,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
 }
 
 // CSV export (GET, outside POST block)
+function exportDateTime($timestamp, $withTime) {
+    if (empty($timestamp)) return '';
+    try { $dt = (new DateTime((string)$timestamp))->setTimezone(new DateTimeZone('America/New_York')); }
+    catch (Exception $e) { return (string)$timestamp; }
+    return $dt->format($withTime ? 'Y-m-d H:i' : 'Y-m-d');
+}
+
 if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) {
     $type = $_GET['type'] ?? 'transactions';
+    $exportWithTime = ($_GET['time'] ?? '1') !== '0';
     if ($type === 'transactions') {
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="transactions_' . date('Y-m-d') . '.csv"');
@@ -1816,7 +1824,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         usort($txns, function($a, $b) { return strcmp($b['timestamp'] ?? '', $a['timestamp'] ?? ''); });
         foreach ($txns as $t) {
             fputcsv($out, [
-                date('Y-m-d H:i', strtotime($t['timestamp'] ?? 'now')),
+                exportDateTime($t['timestamp'] ?? '', $exportWithTime),
                 $t['id'] ?? '',
                 $t['clientName'] ?? 'Walk-in',
                 formatPhone($t['clientPhone'] ?? ''),
@@ -1835,7 +1843,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="customers_' . date('Y-m-d') . '.csv"');
         $out = fopen('php://output', 'w');
-        fputcsv($out, ['Customer', 'Email', 'Phone', 'Address', 'City', 'State', 'Zip', 'Total Charges', 'Total Amount', 'Autopay Status']);
+        fputcsv($out, ['Customer', 'Email', 'Phone', 'Address', 'City', 'State', 'Zip', 'Total Charges', 'Total Amount', 'Autopay Status', 'Last Charge']);
         // Build customer list same as the main page
         $txns = getTransactions();
         $autopays = getAutopays();
@@ -1846,6 +1854,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
             if (!$nm) continue;
             if (!isset($custMap[$nm])) $custMap[$nm] = ['name'=>$nm,'email'=>'','phone'=>'','address'=>'','city'=>'','state'=>'','zip'=>'','count'=>0,'total'=>0,'apStatus'=>'none'];
             $custMap[$nm]['count']++;
+            if (strtotime($t['timestamp'] ?? '') > strtotime($custMap[$nm]['lastCharge'] ?? '')) $custMap[$nm]['lastCharge'] = $t['timestamp'];
             $custMap[$nm]['total'] += floatval($t['amount'] ?? 0);
             if (empty($custMap[$nm]['email']) && !empty($t['clientEmail'])) $custMap[$nm]['email'] = $t['clientEmail'];
             if (empty($custMap[$nm]['phone']) && !empty($t['clientPhone'])) $custMap[$nm]['phone'] = $t['clientPhone'];
@@ -1877,6 +1886,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'export_csv' && $isAdminAuth) 
                 $c['count'],
                 number_format($c['total'], 2, '.', ''),
                 $c['apStatus'] === 'none' ? '' : $c['apStatus'],
+                exportDateTime($c['lastCharge'] ?? '', $exportWithTime),
             ]);
         }
         fclose($out);
@@ -2560,7 +2570,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
                     <h2 style="margin:0;">Recent Transactions</h2>
-                    <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                    <a href="?action=export_csv&type=transactions&time=0" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export without time</a> <a href="?action=export_csv&type=transactions&time=1" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export with time</a>
                 </div>
                 <?php if (empty($allTxns)): ?>
                     <div class="empty"><p>No transactions yet.</p></div>
@@ -2820,7 +2830,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 <select id="txnFilter" onchange="filterTxns()"><option value="all">All Status</option><option value="approved">Approved</option><option value="declined">Declined</option><option value="refunded">Refunded</option></select>
                 <select id="txnSourceFilter" onchange="filterTxns()"><option value="all">All Sources</option><option value="manual">Manual</option><option value="autopay">Autopay</option><option value="JJ">JJ</option></select>
                 <select id="txnDateFilter" onchange="filterTxns()"><option value="all">All Time</option><option value="today">Today</option><option value="week">This Week</option><option value="month">This Month</option></select>
-                <a href="?action=export_csv&type=transactions" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a>
+                <a href="?action=export_csv&type=transactions&time=0" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export without time</a> <a href="?action=export_csv&type=transactions&time=1" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export with time</a>
             </div>
             <div class="card" style="padding: 0; overflow: hidden;">
                 <?php if (empty($allTxns)): ?>
@@ -2868,7 +2878,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             <?php if (empty($customers)): ?>
                 <div class="empty"><div class="icon">&#128100;</div><p>No customers yet.</p><button class="btn-primary" style="font-size:14px; padding:10px 24px; margin-top:12px;" onclick="openAddCustomerModal()">+ Add Customer</button></div>
             <?php else: ?>
-                <div class="toolbar"><input type="text" id="custSearch" placeholder="Search customers..." oninput="filterCusts()"><button class="btn-primary" style="font-size:14px; padding:7px 16px; font-weight:700; margin-right:6px;" onclick="openAddCustomerModal()">+ Add Customer</button><a href="?action=export_csv&type=customers" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export CSV</a></div>
+                <div class="toolbar"><input type="text" id="custSearch" placeholder="Search customers..." oninput="filterCusts()"><button class="btn-primary" style="font-size:14px; padding:7px 16px; font-weight:700; margin-right:6px;" onclick="openAddCustomerModal()">+ Add Customer</button><a href="?action=export_csv&type=customers&time=0" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export without time</a> <a href="?action=export_csv&type=customers&time=1" class="btn-primary" style="display:inline-block; font-size:12px; padding:7px 14px; text-decoration:none; white-space:nowrap;">Export with time</a></div>
                 <div class="card" style="padding: 0; overflow: hidden;">
                     <div class="table-wrap">
                         <table class="cust-list-table" id="customerTable">

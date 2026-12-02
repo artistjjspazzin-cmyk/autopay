@@ -2050,6 +2050,21 @@ foreach ($allAutopays as $ap) {
     if (!empty($ap['cardLast4']) && empty($customers[$apName]['cardLast4'])) { $customers[$apName]['cardLast4'] = $ap['cardLast4']; $customers[$apName]['cardBrand'] = $ap['cardBrand'] ?? 'Card'; }
 }
 
+// Show the card on file (what future charges use) instead of the card from the last transaction.
+$savedCardByName = [];
+foreach (getSavedCards() as $sc) {
+    $key = strtolower($sc['clientName'] ?? '');
+    if (!empty($sc['cardLast4']) && !isset($savedCardByName[$key])) $savedCardByName[$key] = $sc;
+}
+foreach ($customers as &$c) {
+    $sc = $savedCardByName[strtolower($c['name'] ?? '')] ?? null;
+    if ($sc && $sc['cardLast4'] !== ($c['cardLast4'] ?? '')) {
+        $c['cardLast4'] = $sc['cardLast4'];
+        $c['cardBrand'] = $sc['cardBrand'] ?? 'Card';
+    }
+}
+unset($c);
+
 usort($customers, function($a, $b) { return $b['total'] <=> $a['total']; });
 $customers = array_values($customers);
 

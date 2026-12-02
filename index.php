@@ -5442,6 +5442,7 @@ document.addEventListener('DOMContentLoaded', function() { loadLinksTable(); });
                 sugBox.style.display = 'none';
                 nameInput.value = name;
                 const c = allClients.find(cl => cl.clientName === name);
+                ['futureApCard', 'futureApExpiry', 'futureApCvc'].forEach(id => setVal(id, ''));
                 if (c) fillContact(c);
                 if (!hasSavedCard) return;
                 try {

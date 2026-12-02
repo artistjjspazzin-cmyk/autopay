@@ -2593,7 +2593,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
             $dashFiltered = $dashFilter['from'] !== '' || $dashFilter['status'] !== '';
             $dashRows = $dashFiltered ? filterTransactions($allTxns, $dashFilter) : array_slice($allTxns, 0, 25);
             $dashSumStatus = $dashFilter['status'] !== '' ? $dashFilter['status'] : 'approved';
-            $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { return ($t['status'] ?? '') === $dashSumStatus ? floatval($t['amount'] ?? 0) : 0; }, $dashRows));
+            $dashSum = array_sum(array_map(function($t) use ($dashSumStatus) { if (($t['status'] ?? '') !== $dashSumStatus) return 0; return floatval($dashSumStatus === 'refunded' ? ($t['refundAmount'] ?? $t['amount'] ?? 0) : ($t['amount'] ?? 0)); }, $dashRows));
             $dashQuery = http_build_query(array_filter($dashFilter, 'strlen'));
             $dashMadeToday = 0; $dashMadeTodayCount = 0;
             foreach ($allTxns as $t) {

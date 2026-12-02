@@ -2569,7 +2569,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                         <table id="dashRecentTable">
                             <thead><tr>
                                 <th style="cursor:pointer;" onclick="sortDashTable(0)">Time</th>
-                                <th style="cursor:pointer;" onclick="sortDashTable(1)">Client</th>
+                                <th style="cursor:pointer;" onclick="sortDashTable(1)">Customers</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(2)">Phone</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(3)">Email</th>
                                 <th style="cursor:pointer;" onclick="sortDashTable(4)">Amount</th>
@@ -2828,7 +2828,7 @@ $totalScheduled60 = array_sum(array_column($apCalendar, 'total'));
                 <?php else: ?>
                     <div class="table-wrap">
                         <table id="txnTable">
-                            <thead><tr><th>Date</th><th>ID</th><th>Client</th><th>Phone</th><th>Email</th><th>Address</th><th>Card</th><th>Amount</th><th>Source</th><th>Status</th><th>Action</th></tr></thead>
+                            <thead><tr><th>Date</th><th>ID</th><th>Customers</th><th>Phone</th><th>Email</th><th>Address</th><th>Card</th><th>Amount</th><th>Source</th><th>Status</th><th>Action</th></tr></thead>
                             <tbody>
                             <?php foreach ($allTxns as $t):
                                 $txnEditJson = htmlspecialchars(json_encode([

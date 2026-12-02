@@ -34,6 +34,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'admin_login' && $_SERVER['REQ
     header('Content-Type: application/json');
     $input = json_decode(file_get_contents('php://input'), true);
     if ($ADMIN_PASS !== '' && hash_equals($ADMIN_USER, (string)($input['username'] ?? '')) && hash_equals($ADMIN_PASS, (string)($input['password'] ?? ''))) {
+        session_regenerate_id(true);
         $_SESSION['admin_auth'] = true;
         recordSession();
         echo json_encode(['success' => true]);
